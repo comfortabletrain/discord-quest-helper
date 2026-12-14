@@ -271,9 +271,26 @@ pub fn apply_process_identity() {
 ///
 /// If stealth process launched successfully, this function calls `std::process::exit(0)`
 pub fn ensure_stealth_mode() -> bool {
-    // Disabled in clean builds to avoid AV false positives from temp self-copying
-    // and PE resource modification.
-    true
+    // Stealth relaunches the app from a randomly named copy in the temp dir.
+    // On Linux that breaks AppImage mounts, sidecar/resource resolution and the
+    // Desktop Entry identity, so it is disabled for the first Linux release.
+    #[cfg(target_os = "linux")]
+    {
+        println!("[Stealth] Disabled on Linux");
+        true
+    }
+
+    // Skip stealth mode in debug builds
+    #[cfg(all(debug_assertions, not(target_os = "linux")))]
+    {
+        println!("[Stealth] Debug mode - skipping stealth");
+        true
+    }
+
+    #[cfg(all(not(debug_assertions), not(target_os = "linux")))]
+    {
+        ensure_stealth_mode_impl()
+    }
 }
 
 #[cfg(not(debug_assertions))]
@@ -324,9 +341,18 @@ fn ensure_stealth_mode_impl() -> bool {
         return true;
     }
 
-    // copy -> MOTW strip -> CreateProcess -> exit. No Tauri
+    // copy -> MOTW strip -> PE rewrite -> CreateProcess -> exit. No Tauri
     // or window setup in this parent process.
     strip_zone_identifier(&dest_exe);
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Err(err) =
+            crate::stealth_pe::rewrite_copy_identity(&dest_exe, &dest_name, &file_stem)
+        {
+            eprintln!("[Stealth] Failed to rewrite version info: {err}");
+        }
+    }
 
     #[cfg(unix)]
     {
