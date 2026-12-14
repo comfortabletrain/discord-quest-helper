@@ -23,9 +23,6 @@ mod quest_completer;
 mod runtime_bridge;
 mod runtime_identity;
 mod simulation_history;
-#[cfg(windows)]
-#[cfg_attr(debug_assertions, allow(dead_code))]
-mod stealth_pe;
 mod super_properties;
 mod token_extractor;
 
@@ -3160,17 +3157,6 @@ fn install_discord_cdp_launcher_impl(
         if source != target {
             fs::copy(&source, &target)
                 .map_err(|e| format!("Failed to install runtime bridge: {e}"))?;
-        }
-
-        runtime_identity::strip_zone_identifier(&target);
-
-        if let (Some(file_name), Some(stem)) = (
-            target.file_name().and_then(|n| n.to_str()),
-            target.file_stem().and_then(|n| n.to_str()),
-        ) {
-            if let Err(err) = stealth_pe::rewrite_copy_identity(&target, file_name, stem) {
-                eprintln!("[Runtime] Failed to rewrite bridge version info: {err}");
-            }
         }
         if let Some(local_appdata) = std::env::var_os("LOCALAPPDATA") {
             migrate_legacy_windows_cdp_launcher_at(std::path::Path::new(&local_appdata), &target);

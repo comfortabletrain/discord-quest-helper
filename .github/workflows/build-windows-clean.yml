@@ -1,0 +1,98 @@
+name: Build clean Windows release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (Clean)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read build version
+        id: version
+        shell: bash
+        run: |
+          version="$(tr -d '\r\n' < public/version.txt)"
+          if [[ -z "$version" ]]; then
+            echo "::error::public/version.txt is empty"
+            exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@v6
+        name: Install pnpm
+        with:
+          run_install: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Sync build version
+        run: pnpm run sync-version
+
+      - name: Build frontend
+        run: pnpm run build
+
+      - name: Build runner sidecar
+        env:
+          TAURI_TARGET_TRIPLE: x86_64-pc-windows-msvc
+        run: pnpm run build:runner
+
+      - name: Build Discord CDP launcher sidecar
+        env:
+          TAURI_TARGET_TRIPLE: x86_64-pc-windows-msvc
+        run: pnpm run build:cdp-launcher
+
+      - name: Build Tauri packages
+        run: pnpm exec tauri build --bundles msi -- --locked
+
+      - name: Stage Windows portable package
+        shell: pwsh
+        env:
+          BUILD_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $portableDir = 'build/windows-portable'
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          Copy-Item 'target/release/discord-quest-helper.exe' "$portableDir/discord-quest-helper.exe"
+          Copy-Item "src-tauri/binaries/waybridge-x86_64-pc-windows-msvc.exe" "$portableDir/waybridge.exe"
+          Copy-Item 'scripts/windows-portable.marker' "$portableDir/portable"
+          Compress-Archive -Path "$portableDir/*" -DestinationPath "build/discord-quest-helper-Windows-x64-$env:BUILD_VERSION-portable.zip" -Force
+
+      - name: Upload Windows portable package
+        uses: actions/upload-artifact@v7
+        with:
+          name: clean-windows-portable-${{ steps.version.outputs.value }}-${{ github.run_id }}
+          path: build/discord-quest-helper-Windows-x64-${{ steps.version.outputs.value }}-portable.zip
+          if-no-files-found: error
+
+      - name: Upload Windows MSI installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: clean-windows-msi-${{ steps.version.outputs.value }}-${{ github.run_id }}
+          path: target/release/bundle/msi/*.msi
+          if-no-files-found: error
